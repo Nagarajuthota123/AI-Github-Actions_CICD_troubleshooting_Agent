@@ -54,6 +54,22 @@ class JobLogEvidence(BaseModel):
     error_count: int = 0
     log_excerpt: str = ""
     errors: list[ExtractedError] = []
+    validation_status: str = "valid"
+    validation_warnings: list[str] = []
+    secrets_redacted_count: int = 0
+    redacted_categories: list[str] = []
+    quarantined: bool = False
+    quarantine_reason: str | None = None
+
+
+class QuarantineRecordOut(BaseModel):
+    """Non-secret metadata describing a quarantined log or workflow artifact."""
+
+    artifact_type: str  # job_log | workflow_yaml
+    artifact_id: str
+    reason: str
+    risk_level: str
+    signals: list[str] = []
 
 
 class WorkflowStepInspection(BaseModel):
@@ -136,6 +152,7 @@ class InvestigationEvidence(BaseModel):
     workflow_metadata: WorkflowYamlMetadata | None = None
     extracted_errors: list[ExtractedError] = []
     warnings: list[str] = []
+    quarantine_records: list[QuarantineRecordOut] = []
 
 
 class InvestigationResponse(BaseModel):

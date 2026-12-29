@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.core.security import sanitize_runtime_text
 from app.github.client import GitHubClient
 from app.github.exceptions import GitHubAPIError
 from app.github.job_inspector import JobInspector
@@ -28,7 +29,7 @@ def _to_http_exception(exc: GitHubAPIError) -> HTTPException:
         headers = {"Retry-After": str(exc.retry_after)}
     return HTTPException(
         status_code=exc.status_code,
-        detail=exc.message,
+        detail=sanitize_runtime_text(exc.message),
         headers=headers,
     )
 

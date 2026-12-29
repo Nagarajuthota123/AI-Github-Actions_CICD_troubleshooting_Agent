@@ -1,8 +1,10 @@
+from app.core.security import audit_log
 from app.github.client import GitHubClient
 from app.github.error_extractor import ErrorExtractor
-from app.github.sanitizer import sanitize_text
 from app.schemas.github import JobSummary
 from app.schemas.investigation import FailedStepInfo, JobLogEvidence
+from app.security.log_validator import LogValidator
+from app.security.secret_scanner import SecretScanner
 
 MAX_EXCERPT_CHARS = 12_000
 MAX_TAIL_LINES = 80
@@ -76,9 +78,13 @@ class LogsCollector:
         self,
         client: GitHubClient,
         error_extractor: ErrorExtractor | None = None,
+        log_validator: LogValidator | None = None,
+        secret_scanner: SecretScanner | None = None,
     ) -> None:
         self._client = client
         self._error_extractor = error_extractor or ErrorExtractor()
+        self._log_validator = log_validator or LogValidator()
+        self._secret_scanner = secret_scanner or SecretScanner()
 
     async def collect_for_job(
         self,
@@ -88,13 +94,43 @@ class LogsCollector:
         failed_steps: list[FailedStepInfo] | None = None,
         max_excerpt_chars: int = MAX_EXCERPT_CHARS,
     ) -> JobLogEvidence:
-        """Download and sanitize logs for a single job, returning focused error evidence."""
-        raw_log = await self._client.download_job_logs(
+        """Download, validate, and sanitize logs for a single job."""
+        raw_bytes, stream_truncated = await self._client.download_job_logs_bytes(
             owner=owner,
             repo=repo,
             job_id=job.id,
         )
-        sanitized_full = sanitize_text(raw_log)
+        validation = self._log_validator.validate_bytes(
+            raw_bytes,
+            stream_truncated=stream_truncated,
+        )
+
+        if not validation.valid:
+            reason = validation.rejection_reason or "Job log failed validation."
+            audit_log(
+                "log_rejected",
+                target=f"{owner}/{repo}:job:{job.id}",
+                outcome="rejected",
+                reason=reason,
+                byte_size=validation.byte_size,
+            )
+            return JobLogEvidence(
+                job_id=job.id,
+                job_name=job.name,
+                truncated=validation.truncated,
+                total_lines=0,
+                error_count=0,
+                log_excerpt="",
+                errors=[],
+                validation_status="rejected",
+                validation_warnings=[reason],
+            )
+
+        scan_report = self._secret_scanner.scan_and_redact(
+            validation.cleaned_text,
+            source=f"{owner}/{repo}:job:{job.id}",
+        )
+        sanitized_full = scan_report.redacted_text
         all_lines = sanitized_full.splitlines()
 
         step_names = [
@@ -105,7 +141,7 @@ class LogsCollector:
         focused_lines = _focus_failed_sections(all_lines, step_names)
         excerpt = "\n".join(focused_lines)
 
-        truncated = len(focused_lines) < len(all_lines)
+        truncated = validation.truncated or (len(focused_lines) < len(all_lines))
         if len(excerpt) > max_excerpt_chars:
             excerpt = excerpt[-max_excerpt_chars:]
             truncated = True
@@ -124,4 +160,8 @@ class LogsCollector:
             error_count=len(errors),
             log_excerpt=excerpt,
             errors=errors,
+            validation_status="valid",
+            validation_warnings=validation.warnings,
+            secrets_redacted_count=scan_report.redaction_count,
+            redacted_categories=scan_report.categories_detected,
         )

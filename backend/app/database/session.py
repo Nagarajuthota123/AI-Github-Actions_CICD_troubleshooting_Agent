@@ -5,7 +5,7 @@ from sqlalchemy import Engine, create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import get_settings
+from app.core.security import get_credential_manager
 from app.database.base import Base
 
 
@@ -51,7 +51,7 @@ def get_engine() -> Engine:
     """Return the lazily initialized SQLAlchemy engine for the configured DATABASE_URL."""
     global _engine, _session_factory, _active_url
 
-    raw_url = get_settings().database_url.strip()
+    raw_url = get_credential_manager().get_database_url()
     if not raw_url:
         raise DatabaseNotConfiguredError(
             "DATABASE_URL is not configured. Set DATABASE_URL in your environment."

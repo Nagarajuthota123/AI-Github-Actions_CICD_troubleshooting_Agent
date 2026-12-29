@@ -1,7 +1,9 @@
 import json
+import re
 
-from app.github.sanitizer import sanitize_text
+from app.core.security import sanitize_runtime_text
 from app.schemas.investigation import InvestigationEvidence
+from app.security.secret_scanner import SecretScanner
 
 MAX_YAML_CHARS = 4_500
 MAX_LOG_CHARS_PER_JOB = 3_500
@@ -59,8 +61,17 @@ Return ONLY valid JSON matching this exact structure:
 }"""
 
 
+_BOUNDARY_TAG_RE = re.compile(r"</?\s*untrusted_evidence\s*>", re.IGNORECASE)
+
+
+def _neutralize_prompt_text(text: str) -> str:
+    """Scrub secrets and neutralize XML boundary tags to prevent prompt injection."""
+    cleaned = sanitize_runtime_text(text)
+    return _BOUNDARY_TAG_RE.sub("[neutralized_tag]", cleaned)
+
+
 def _truncate(text: str, limit: int) -> str:
-    cleaned = sanitize_text(text)
+    cleaned = _neutralize_prompt_text(text)
     if len(cleaned) <= limit:
         return cleaned
     return cleaned[-limit:]
@@ -71,6 +82,15 @@ def _build_evidence_payload(evidence: InvestigationEvidence) -> dict:
     remaining_budget = MAX_TOTAL_LOG_CHARS
     logs_payload: list[dict] = []
     for job_log in evidence.logs:
+        if job_log.quarantined:
+            logs_payload.append(
+                {
+                    "job_name": _neutralize_prompt_text(job_log.job_name),
+                    "quarantined": True,
+                    "log_excerpt": "[QUARANTINED: log isolated by security policy]",
+                }
+            )
+            continue
         if remaining_budget <= 0:
             break
         per_job_limit = min(MAX_LOG_CHARS_PER_JOB, remaining_budget)
@@ -78,7 +98,7 @@ def _build_evidence_payload(evidence: InvestigationEvidence) -> dict:
         remaining_budget -= len(excerpt)
         logs_payload.append(
             {
-                "job_name": job_log.job_name,
+                "job_name": _neutralize_prompt_text(job_log.job_name),
                 "truncated": job_log.truncated or len(job_log.log_excerpt) > per_job_limit,
                 "log_excerpt": excerpt,
             }
@@ -86,16 +106,16 @@ def _build_evidence_payload(evidence: InvestigationEvidence) -> dict:
 
     errors_payload = [
         {
-            "job_name": err.job_name,
+            "job_name": _neutralize_prompt_text(err.job_name),
             "category": err.category,
             "line_number": err.line_number,
-            "message": sanitize_text(err.message)[:300],
-            "context": [sanitize_text(line)[:200] for line in err.context[:5]],
+            "message": _neutralize_prompt_text(err.message)[:300],
+            "context": [_neutralize_prompt_text(line)[:200] for line in err.context[:5]],
         }
         for err in evidence.extracted_errors[:MAX_EXTRACTED_ERRORS]
     ]
 
-    wf_yaml = sanitize_text(evidence.workflow_yaml)
+    wf_yaml = _neutralize_prompt_text(evidence.workflow_yaml)
     if len(wf_yaml) > MAX_YAML_CHARS:
         wf_yaml = wf_yaml[:MAX_YAML_CHARS] + "\n# ... truncated ..."
 
@@ -146,7 +166,10 @@ class PromptBuilder:
     def build_user_prompt(self, evidence: InvestigationEvidence) -> str:
         """Serialize sanitized investigation evidence into a structured user prompt."""
         payload = _build_evidence_payload(evidence)
-        serialized = json.dumps(payload, indent=2, ensure_ascii=False)
+        raw_json = json.dumps(payload, indent=2, ensure_ascii=False)
+        # Final pre-flight secret scan & boundary neutralization before any LLM call.
+        scanned = SecretScanner().scan_and_redact(raw_json, source="llm_prompt_preflight")
+        serialized = _neutralize_prompt_text(scanned.redacted_text)
         return (
             "Analyze the GitHub Actions pipeline failure evidence below and respond ONLY "
             "with the required JSON diagnosis object.\n"

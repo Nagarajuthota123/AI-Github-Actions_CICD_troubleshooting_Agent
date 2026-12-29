@@ -14,8 +14,10 @@ from app.schemas.investigation import (
     ExtractedError,
     InvestigationEvidence,
     JobLogEvidence,
+    QuarantineRecordOut,
     WorkflowYamlMetadata,
 )
+from app.security.quarantine import QuarantineManager
 
 MAX_JOBS_FOR_LOG_COLLECTION = 5
 
@@ -41,6 +43,7 @@ class InvestigationService:
         self._logs_collector = LogsCollector(client)
         self._yaml_inspector = WorkflowYamlInspector(client)
         self._runner_collector = RunnerInfoCollector()
+        self._quarantine_manager = QuarantineManager()
 
     async def _resolve_workflow_path(
         self,
@@ -179,7 +182,27 @@ class InvestigationService:
             warnings=warnings,
         )
 
-        # 7. Collect runner information and job timings.
+        # 7. Zero-trust quarantine gate before any evidence reaches the LLM.
+        logs, log_quarantine_records = self._quarantine_manager.process_job_logs(
+            owner=owner,
+            repo=repo,
+            logs=logs,
+        )
+        workflow_yaml, yaml_quarantine = self._quarantine_manager.process_workflow_yaml(
+            owner=owner,
+            repo=repo,
+            workflow_yaml=workflow_yaml,
+        )
+        quarantine_records: list[QuarantineRecordOut] = list(log_quarantine_records)
+        if yaml_quarantine is not None:
+            quarantine_records.append(yaml_quarantine)
+        for q in quarantine_records:
+            warnings.append(f"Security quarantine ({q.artifact_id}): {q.reason}")
+
+        # Rebuild aggregated errors from non-quarantined logs only.
+        all_errors = [err for job_log in logs for err in job_log.errors]
+
+        # 8. Collect runner information and job timings.
         runner_info = self._runner_collector.collect(
             jobs=jobs,
             failed_steps=failed_steps,
@@ -205,4 +228,5 @@ class InvestigationService:
             workflow_metadata=workflow_metadata,
             extracted_errors=all_errors,
             warnings=warnings,
+            quarantine_records=quarantine_records,
         )

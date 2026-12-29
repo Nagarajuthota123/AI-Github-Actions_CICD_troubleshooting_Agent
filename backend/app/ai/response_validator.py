@@ -5,7 +5,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.ai.exceptions import OllamaMalformedResponseError
-from app.github.sanitizer import sanitize_text
+from app.core.security import sanitize_runtime_text as sanitize_text
 from app.schemas.ai import DiagnosisResult
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)

@@ -8,6 +8,7 @@ from app.ai.exceptions import LLMConfigurationError
 from app.ai.llm_factory import PROVIDER_CATALOG, LLMFactory, validate_base_url
 from app.ai.providers.base import LLMProvider
 from app.core.config import get_settings
+from app.core.security import audit_log, get_credential_manager
 from app.database.models import LLMConfiguration
 from app.database.session import (
     DatabaseNotConfiguredError,
@@ -34,18 +35,8 @@ class LLMConfigManager:
         self._loaded_from_db = False
 
     def _get_env_api_key(self, provider_id: str) -> str:
-        """Read the provider API key strictly from environment settings. Never log or return to API."""
-        settings = get_settings()
-        mapping = {
-            "ollama": "",
-            "gemini": settings.gemini_api_key,
-            "anthropic": settings.anthropic_api_key,
-            "openai": settings.openai_api_key,
-            "groq": settings.groq_api_key,
-            "openrouter": settings.openrouter_api_key,
-            "custom": settings.custom_openai_api_key,
-        }
-        return (mapping.get(provider_id) or "").strip()
+        """Read the provider API key strictly from CredentialManager. Never log or return to API."""
+        return get_credential_manager().get_llm_api_key(provider_id)
 
     def _default_config_from_env(self) -> ActiveLLMConfig:
         settings = get_settings()
@@ -220,11 +211,11 @@ class LLMConfigManager:
             self._active_config = validated
             self._loaded_from_db = persisted
 
-        logger.info(
-            "Switched active LLM provider to '{}' (model='{}', persisted_in_db={})",
-            validated.provider,
-            validated.model,
-            persisted,
+        audit_log(
+            "llm_provider_switched",
+            target=f"{validated.provider}/{validated.model}",
+            outcome="success",
+            persisted_in_db=persisted,
         )
         return self.get_public_settings()
 

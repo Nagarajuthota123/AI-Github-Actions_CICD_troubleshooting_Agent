@@ -7,6 +7,7 @@ import httpx
 from loguru import logger
 
 from app.core.config import Settings, get_settings
+from app.core.security import get_credential_manager, sanitize_runtime_text
 from app.github.exceptions import (
     GitHubAPIError,
     GitHubAuthenticationError,
@@ -46,7 +47,9 @@ class GitHubClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         settings: Settings = get_settings()
-        self._token = (settings.github_token if token is None else token).strip()
+        self._token = (
+            get_credential_manager().get_github_token() if token is None else token
+        ).strip()
         self._base_url = (base_url or settings.github_api_base_url).rstrip("/")
         self._timeout = timeout_seconds or settings.github_timeout_seconds
         self._base_host = urlparse(self._base_url).netloc.lower()
@@ -88,7 +91,7 @@ class GitHubClient:
         if isinstance(payload, dict):
             raw_message = payload.get("message")
             if isinstance(raw_message, str) and raw_message.strip():
-                return raw_message.strip()
+                return sanitize_runtime_text(raw_message.strip())
         return fallback
 
     def _raise_for_status(self, response: httpx.Response, safe_path: str) -> None:
@@ -373,6 +376,85 @@ class GitHubClient:
             max_pages=max_pages,
         )
 
+    async def validate_token_permissions(self) -> dict[str, Any]:
+        """Validate GitHub token status and fine-grained/classic permissions without exposing the token."""
+        if not self._token:
+            return {
+                "valid": False,
+                "token_type": "none",
+                "scopes": [],
+                "expires_at": None,
+                "message": "GITHUB_TOKEN is not configured.",
+            }
+
+        token_type = (
+            "fine_grained_pat"
+            if self._token.startswith("github_pat_")
+            else "classic_pat"
+            if self._token.startswith(("ghp_", "gho_", "ghu_", "ghs_"))
+            else "unknown"
+        )
+
+        headers = self._build_headers()
+        timeout = httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=5.0)
+        try:
+            async with httpx.AsyncClient(
+                base_url=self._base_url,
+                headers=headers,
+                timeout=timeout,
+                transport=self._transport,
+            ) as client:
+                response = await client.get("/rate_limit")
+        except httpx.TimeoutException:
+            return {
+                "valid": False,
+                "token_type": token_type,
+                "scopes": [],
+                "expires_at": None,
+                "message": "Timed out while validating GitHub token.",
+            }
+        except httpx.RequestError:
+            return {
+                "valid": False,
+                "token_type": token_type,
+                "scopes": [],
+                "expires_at": None,
+                "message": "Unable to reach GitHub API to validate token.",
+            }
+
+        if response.status_code == 401:
+            return {
+                "valid": False,
+                "token_type": token_type,
+                "scopes": [],
+                "expires_at": None,
+                "message": "GITHUB_TOKEN is invalid or expired (401 Unauthorized).",
+            }
+        if response.status_code == 403:
+            return {
+                "valid": False,
+                "token_type": token_type,
+                "scopes": [],
+                "expires_at": None,
+                "message": "GITHUB_TOKEN lacks required read permissions (403 Forbidden).",
+            }
+
+        raw_scopes = response.headers.get("X-OAuth-Scopes", "")
+        scopes = [s.strip() for s in raw_scopes.split(",") if s.strip()]
+        expires_at = response.headers.get("GitHub-Authentication-Token-Expiration")
+
+        return {
+            "valid": True,
+            "token_type": token_type,
+            "scopes": scopes,
+            "expires_at": expires_at,
+            "message": (
+                "Fine-grained PAT verified (ensure Actions: read, Contents: read, Metadata: read on target repos)."
+                if token_type == "fine_grained_pat"
+                else "GitHub token verified."
+            ),
+        }
+
     async def get_workflow_file_content(
         self,
         owner: str,
@@ -438,6 +520,22 @@ class GitHubClient:
         max_bytes: int = MAX_JOB_LOG_BYTES,
     ) -> str:
         """Download plain-text logs for a GitHub Actions job without forwarding auth on redirect."""
+        raw_bytes, _ = await self.download_job_logs_bytes(
+            owner=owner,
+            repo=repo,
+            job_id=job_id,
+            max_bytes=max_bytes,
+        )
+        return raw_bytes.decode("utf-8", errors="replace")
+
+    async def download_job_logs_bytes(
+        self,
+        owner: str,
+        repo: str,
+        job_id: int,
+        max_bytes: int = MAX_JOB_LOG_BYTES,
+    ) -> tuple[bytes, bool]:
+        """Download raw job log bytes and indicate whether the stream exceeded max_bytes."""
         safe_owner = encode_path_segment(owner, "owner")
         safe_repo = encode_path_segment(repo, "repo")
         safe_path = f"/repos/{safe_owner}/{safe_repo}/actions/jobs/{job_id}/logs"
@@ -481,13 +579,19 @@ class GitHubClient:
                     message="GitHub log redirect targeted an invalid URL.",
                     status_code=502,
                 )
-            return await self._download_bytes_limited(location, max_bytes=max_bytes)
+            return await self._download_raw_bytes_limited(location, max_bytes=max_bytes)
 
         self._raise_for_status(response, safe_path)
-        return response.content[:max_bytes].decode("utf-8", errors="replace")
+        content = response.content
+        truncated = len(content) > max_bytes
+        return content[:max_bytes], truncated
 
-    async def _download_bytes_limited(self, signed_url: str, max_bytes: int) -> str:
-        """Download log bytes from a pre-signed URL without sending GitHub credentials."""
+    async def _download_raw_bytes_limited(
+        self,
+        signed_url: str,
+        max_bytes: int,
+    ) -> tuple[bytes, bool]:
+        """Download raw log bytes from a pre-signed URL without sending GitHub credentials."""
         timeout = httpx.Timeout(
             connect=min(5.0, self._timeout),
             read=self._timeout,
@@ -495,6 +599,7 @@ class GitHubClient:
             pool=self._timeout,
         )
         chunks = bytearray()
+        truncated = False
         try:
             async with httpx.AsyncClient(
                 timeout=timeout,
@@ -514,8 +619,13 @@ class GitHubClient:
                     async for chunk in response.aiter_bytes():
                         remaining = max_bytes - len(chunks)
                         if remaining <= 0:
+                            truncated = True
                             break
-                        chunks.extend(chunk[:remaining])
+                        if len(chunk) > remaining:
+                            chunks.extend(chunk[:remaining])
+                            truncated = True
+                            break
+                        chunks.extend(chunk)
         except httpx.TimeoutException as exc:
             logger.warning("Signed job log download timed out")
             raise GitHubTimeoutError("Downloading GitHub job logs timed out.") from exc
@@ -529,4 +639,4 @@ class GitHubClient:
                 status_code=502,
             ) from exc
 
-        return bytes(chunks).decode("utf-8", errors="replace")
+        return bytes(chunks), truncated

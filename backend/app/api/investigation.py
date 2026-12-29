@@ -6,7 +6,9 @@ from app.ai.config_manager import get_llm_config_manager
 from app.ai.exceptions import LLMConfigurationError, LLMError
 from app.ai.root_cause_analyzer import RootCauseAnalyzer
 from app.api.github import get_github_client
+from app.core.security import audit_log, sanitize_runtime_text
 from app.database.repository import HistoryRepository
+from app.database.security_repository import SecurityRepository
 from app.database.session import (
     DatabaseNotConfiguredError,
     DatabaseUnavailableError,
@@ -61,6 +63,13 @@ def persist_investigation_result(
             evidence=evidence,
             diagnosis=diagnosis,
         )
+        if evidence.quarantine_records:
+            SecurityRepository(db).save_quarantine_records(
+                repository_full_name=f"{owner}/{repo}",
+                run_id=evidence.run_id,
+                records=evidence.quarantine_records,
+                investigation_id=saved.id,
+            )
         return saved.id
     except SQLAlchemyError as exc:
         logger.warning(
@@ -95,7 +104,7 @@ async def investigate_run(
             headers = {"Retry-After": str(exc.retry_after)}
         raise HTTPException(
             status_code=exc.status_code,
-            detail=exc.message,
+            detail=sanitize_runtime_text(exc.message),
             headers=headers,
         ) from exc
 
@@ -109,14 +118,15 @@ async def investigate_run(
             get_llm_config_manager().resolve_config()
             ai_error = "Configured LLM provider could not be initialized."
         except LLMConfigurationError as exc:
-            ai_error = exc.message
+            ai_error = sanitize_runtime_text(exc.message)
         response_status = "partial"
     else:
         try:
             diagnosis = await analyzer.analyze(evidence)
         except LLMError as exc:
-            logger.warning("AI diagnosis unavailable: {}", exc.message)
-            ai_error = exc.message
+            safe_error = sanitize_runtime_text(exc.message)
+            logger.warning("AI diagnosis unavailable: {}", safe_error)
+            ai_error = safe_error
             response_status = "partial"
 
     investigation_id = persist_investigation_result(
@@ -124,6 +134,12 @@ async def investigate_run(
         repo=payload.repo,
         evidence=evidence,
         diagnosis=diagnosis,
+    )
+    audit_log(
+        "investigation_completed",
+        target=f"{payload.owner}/{payload.repo}#{payload.run_id}",
+        outcome=response_status,
+        investigation_id=investigation_id,
     )
 
     return InvestigationResponse(

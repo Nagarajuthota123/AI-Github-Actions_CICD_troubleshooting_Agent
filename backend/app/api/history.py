@@ -5,6 +5,7 @@ from loguru import logger
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.security import audit_log
 from app.database.repository import HistoryRepository
 from app.database.session import (
     DatabaseNotConfiguredError,
@@ -100,4 +101,9 @@ def delete_history_item(
             status_code=404,
             detail=f"Investigation #{investigation_id} was not found.",
         )
+    audit_log(
+        "history_deleted",
+        target=f"investigation:{investigation_id}",
+        outcome="deleted",
+    )
     return DeleteHistoryResponse(status="deleted", id=investigation_id)

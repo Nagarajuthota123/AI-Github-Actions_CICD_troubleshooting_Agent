@@ -10,6 +10,7 @@ from app.schemas.investigation import (
     WorkflowStepInspection,
     WorkflowYamlMetadata,
 )
+from app.security.secret_scanner import SecretScanner
 
 _ENV_REF_RE = re.compile(r"\$\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 _SECRET_REF_RE = re.compile(r"\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
@@ -85,9 +86,14 @@ def _collect_env_keys(mapping: Any, target: set[str]) -> None:
 def parse_workflow_yaml(
     raw_yaml: str,
     workflow_path: str,
+    source: str | None = None,
 ) -> tuple[str, WorkflowYamlMetadata]:
     """Parse workflow YAML into sanitized text and structured metadata without exposing secret values."""
-    sanitized_yaml = sanitize_text(raw_yaml)
+    scan_report = SecretScanner().scan_and_redact(
+        raw_yaml,
+        source=source or workflow_path,
+    )
+    sanitized_yaml = scan_report.redacted_text
     if len(sanitized_yaml) > MAX_DISPLAY_YAML_CHARS:
         sanitized_yaml = (
             sanitized_yaml[:MAX_DISPLAY_YAML_CHARS]
@@ -217,4 +223,8 @@ class WorkflowYamlInspector:
             workflow_path=workflow_path,
             ref=ref,
         )
-        return parse_workflow_yaml(raw_yaml, workflow_path=workflow_path)
+        return parse_workflow_yaml(
+            raw_yaml,
+            workflow_path=workflow_path,
+            source=f"{owner}/{repo}:{workflow_path}",
+        )

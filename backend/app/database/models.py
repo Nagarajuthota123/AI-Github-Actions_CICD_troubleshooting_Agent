@@ -150,3 +150,42 @@ class LLMConfiguration(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
     )
+
+
+class SecurityAuditLog(Base):
+    """Persisted security audit trail (never stores raw credentials or secrets)."""
+
+    __tablename__ = "security_audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    action: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    target: Mapped[str] = mapped_column(String(255), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(50), nullable=False)
+    details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False, index=True
+    )
+
+
+class QuarantinedArtifact(Base):
+    """Metadata record for quarantined logs or workflow files (no raw secrets)."""
+
+    __tablename__ = "quarantined_artifacts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    investigation_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("investigations.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    repository_full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    run_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    artifact_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    artifact_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    risk_level: Mapped[str] = mapped_column(String(20), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    signals: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False, index=True
+    )
