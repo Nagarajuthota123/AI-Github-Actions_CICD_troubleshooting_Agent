@@ -9,13 +9,32 @@ class Settings(BaseSettings):
     app_name: str = "ai-cicd-troubleshooting-agent"
     log_level: str = "INFO"
 
-    # External service configuration (placeholders for upcoming milestones)
+    # GitHub integration settings
     github_token: str = ""
     github_api_base_url: str = "https://api.github.com"
     github_timeout_seconds: float = 15.0
+
+    # Active LLM defaults (API keys are read only from environment / .env)
+    llm_provider: str = "ollama"
+    llm_model: str = "qwen3.5:4b"
+    llm_temperature: float = 0.1
+    llm_max_tokens: int = 2048
+    llm_timeout_seconds: float = 120.0
+
+    # Provider endpoints & credentials (never expose or log values)
     ollama_base_url: str = "http://host.docker.internal:11434"
-    ollama_model: str = "qwen2.5-coder:7b"
+    ollama_model: str = "qwen3.5:4b"
     ollama_timeout_seconds: float = 120.0
+
+    gemini_api_key: str = ""
+    anthropic_api_key: str = ""
+    openai_api_key: str = ""
+    groq_api_key: str = ""
+    openrouter_api_key: str = ""
+    custom_openai_base_url: str = ""
+    custom_openai_api_key: str = ""
+
+    # Database & API settings
     database_url: str = ""
     api_base_url: str = "http://localhost:8000"
 

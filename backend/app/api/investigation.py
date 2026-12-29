@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from loguru import logger
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.ai.exceptions import OllamaError
+from app.ai.config_manager import get_llm_config_manager
+from app.ai.exceptions import LLMConfigurationError, LLMError
 from app.ai.root_cause_analyzer import RootCauseAnalyzer
 from app.api.github import get_github_client
 from app.database.repository import HistoryRepository
@@ -24,9 +25,19 @@ from app.services.investigation_service import InvestigationService
 router = APIRouter(tags=["Investigation"])
 
 
-def get_root_cause_analyzer() -> RootCauseAnalyzer:
-    """Dependency factory for the local Ollama root-cause analyzer."""
-    return RootCauseAnalyzer()
+def get_root_cause_analyzer() -> RootCauseAnalyzer | None:
+    """Dynamically construct RootCauseAnalyzer using the active LLM provider config."""
+    manager = get_llm_config_manager()
+    try:
+        provider, config = manager.create_provider()
+    except LLMConfigurationError as exc:
+        logger.warning("Active LLM provider configuration invalid: {}", exc.message)
+        return None
+    return RootCauseAnalyzer(
+        client=provider,
+        temperature=config.temperature,
+        max_tokens=config.max_tokens,
+    )
 
 
 def persist_investigation_result(
@@ -68,9 +79,9 @@ def persist_investigation_result(
 async def investigate_run(
     payload: InvestigationRequest,
     client: GitHubClient = Depends(get_github_client),
-    analyzer: RootCauseAnalyzer = Depends(get_root_cause_analyzer),
+    analyzer: RootCauseAnalyzer | None = Depends(get_root_cause_analyzer),
 ) -> InvestigationResponse:
-    """Collect GitHub Actions evidence, run local Ollama diagnosis, and save history."""
+    """Collect GitHub Actions evidence, run configured LLM diagnosis, and save history."""
     service = InvestigationService(client)
     try:
         evidence = await service.investigate(
@@ -92,12 +103,21 @@ async def investigate_run(
     ai_error: str | None = None
     response_status = "success"
 
-    try:
-        diagnosis = await analyzer.analyze(evidence)
-    except OllamaError as exc:
-        logger.warning("AI diagnosis unavailable: {}", exc.message)
-        ai_error = exc.message
+    if analyzer is None:
+        # Surface the exact missing-key / configuration reason cleanly.
+        try:
+            get_llm_config_manager().resolve_config()
+            ai_error = "Configured LLM provider could not be initialized."
+        except LLMConfigurationError as exc:
+            ai_error = exc.message
         response_status = "partial"
+    else:
+        try:
+            diagnosis = await analyzer.analyze(evidence)
+        except LLMError as exc:
+            logger.warning("AI diagnosis unavailable: {}", exc.message)
+            ai_error = exc.message
+            response_status = "partial"
 
     investigation_id = persist_investigation_result(
         owner=payload.owner,

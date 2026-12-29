@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useState } from "react";
 
 import { DiagnosisPanel } from "@/components/DiagnosisPanel";
@@ -13,12 +14,14 @@ import { InvestigationPanel } from "@/components/InvestigationPanel";
 import { InvestigationProgress } from "@/components/InvestigationProgress";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useHealthCheck } from "@/hooks/useHealthCheck";
+import { useLLMSettings } from "@/hooks/useLLMSettings";
 import { runInvestigation } from "@/services/investigation";
 import { formatFriendlyError } from "@/utils/errors";
 
 export default function HomePage() {
   const queryClient = useQueryClient();
   const { data, isLoading, isError } = useHealthCheck();
+  const llmSettingsQuery = useLLMSettings();
   const [selection, setSelection] = useState<SelectedPipeline>({
     fullName: null,
     workflowId: null,
@@ -102,6 +105,14 @@ export default function HomePage() {
 
           <div className="flex flex-wrap items-center gap-3">
             <StatusBadge label={statusLabel} tone={statusTone} />
+            <Link
+              href="/settings"
+              className="rounded-lg border border-slate-700 bg-slate-800/80 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+            >
+              {llmSettingsQuery.data?.active
+                ? `LLM: ${llmSettingsQuery.data.active.provider} / ${llmSettingsQuery.data.active.model}`
+                : "LLM Settings"}
+            </Link>
             <button
               type="button"
               onClick={handleInvestigateClick}

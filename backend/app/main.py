@@ -9,6 +9,7 @@ from app.api.github import router as github_router
 from app.api.health import router as health_router
 from app.api.history import router as history_router
 from app.api.investigation import router as investigation_router
+from app.api.llm_settings import router as llm_settings_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.database.session import init_db
@@ -48,6 +49,7 @@ def create_app() -> FastAPI:
     app.include_router(github_router)
     app.include_router(investigation_router)
     app.include_router(history_router)
+    app.include_router(llm_settings_router)
     return app
 
 

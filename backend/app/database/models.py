@@ -4,6 +4,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -132,4 +133,20 @@ class InvestigationLog(Base):
     investigation: Mapped["Investigation"] = relationship(
         "Investigation",
         back_populates="logs",
+    )
+
+
+class LLMConfiguration(Base):
+    """Persists active non-secret LLM provider selection. Never stores API keys."""
+
+    __tablename__ = "llm_configurations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(50), nullable=False)
+    model: Mapped[str] = mapped_column(String(255), nullable=False)
+    base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    temperature: Mapped[float] = mapped_column(Float, nullable=False, default=0.1)
+    max_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=2048)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
     )

@@ -52,10 +52,15 @@ class OllamaClient:
         system_prompt: str,
         user_prompt: str,
         temperature: float = 0.1,
+        max_tokens: int | None = None,
     ) -> str:
         """Send a non-streaming JSON-formatted chat request to local Ollama."""
         if not self._model:
             raise OllamaModelUnavailableError("OLLAMA_MODEL is not configured.")
+
+        options: dict[str, Any] = {"temperature": temperature}
+        if max_tokens is not None:
+            options["num_predict"] = int(max_tokens)
 
         payload: dict[str, Any] = {
             "model": self._model,
@@ -65,9 +70,7 @@ class OllamaClient:
             ],
             "stream": False,
             "format": "json",
-            "options": {
-                "temperature": temperature,
-            },
+            "options": options,
         }
         timeout = httpx.Timeout(
             connect=min(10.0, self._timeout),
