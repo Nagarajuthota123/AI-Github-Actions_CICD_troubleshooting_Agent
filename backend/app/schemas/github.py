@@ -34,6 +34,7 @@ class WorkflowRunSummary(BaseModel):
     """Minimal GitHub Actions workflow run metadata."""
 
     id: int
+    run_number: int | None = None
     name: str
     status: str | None = None
     conclusion: str | None = None
@@ -52,7 +53,6 @@ class WorkflowRunDetail(WorkflowRunSummary):
 
     workflow_id: int | None = None
     path: str | None = None
-    run_number: int | None = None
     run_attempt: int | None = None
     event: str | None = None
     head_sha: str | None = None

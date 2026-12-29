@@ -310,9 +310,11 @@ export function GitHubExplorer({ selection, onChange }: GitHubExplorerProps) {
                       className="flex-1 text-left"
                     >
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs text-slate-400">
-                          #{run.id}
-                        </span>
+                        {run.run_number != null && (
+                          <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs font-semibold text-sky-300">
+                            Build #{run.run_number}
+                          </span>
+                        )}
                         <span className="text-sm font-medium text-slate-100">
                           {run.name}
                         </span>
@@ -320,6 +322,9 @@ export function GitHubExplorer({ selection, onChange }: GitHubExplorerProps) {
                           status={run.status}
                           conclusion={run.conclusion}
                         />
+                        <span className="font-mono text-[11px] text-slate-500">
+                          Run ID: {run.id}
+                        </span>
                       </div>
 
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
@@ -370,7 +375,10 @@ export function GitHubExplorer({ selection, onChange }: GitHubExplorerProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Selected Run Jobs — #{selectedRun.id}
+                Selected Run Jobs —{" "}
+                {selectedRun.run_number != null
+                  ? `Build #${selectedRun.run_number} (Run ID: ${selectedRun.id})`
+                  : `#${selectedRun.id}`}
               </h4>
               {runDetailQuery.data?.created_at && (
                 <p className="mt-0.5 text-[11px] text-slate-500">

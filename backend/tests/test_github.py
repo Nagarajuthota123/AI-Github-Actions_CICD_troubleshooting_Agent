@@ -102,6 +102,7 @@ class GitHubIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         "workflow_runs": [
                             {
                                 "id": 1001,
+                                "run_number": 42,
                                 "name": "Backend CI/CD",
                                 "status": "completed",
                                 "conclusion": "failure",
@@ -192,6 +193,7 @@ class GitHubIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "runs": [
                     {
                         "id": 1001,
+                        "run_number": 42,
                         "name": "Backend CI/CD",
                         "status": "completed",
                         "conclusion": "failure",

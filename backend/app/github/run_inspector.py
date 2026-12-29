@@ -7,6 +7,7 @@ from app.schemas.github import WorkflowRunDetail, WorkflowRunSummary
 def _map_run_summary(raw_run: dict[str, Any]) -> WorkflowRunSummary:
     return WorkflowRunSummary(
         id=int(raw_run["id"]),
+        run_number=raw_run.get("run_number"),
         name=raw_run.get("name") or raw_run.get("display_title") or "Workflow Run",
         status=raw_run.get("status"),
         conclusion=raw_run.get("conclusion"),
@@ -57,7 +58,6 @@ class WorkflowRunInspector:
             **summary.model_dump(),
             workflow_id=raw_run.get("workflow_id"),
             path=raw_run.get("path"),
-            run_number=raw_run.get("run_number"),
             run_attempt=raw_run.get("run_attempt"),
             event=raw_run.get("event"),
             head_sha=raw_run.get("head_sha"),

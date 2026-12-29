@@ -21,6 +21,7 @@ export interface WorkflowsResponse {
 
 export interface WorkflowRunSummary {
   id: number;
+  run_number?: number | null;
   name: string;
   status: string | null;
   conclusion: string | null;
